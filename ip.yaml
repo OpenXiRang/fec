@@ -1,0 +1,59 @@
+name: fec
+version: 0.1.0
+spec: '0.3'
+kind: ip
+lang: bsv
+identity:
+  slug: fec-xirang-bsv
+  display_name: GF(2^8) Reed-Solomon FEC Codec
+  summary: Systematic GF(2^8) Reed-Solomon parity encoder, syndrome checker, and single-symbol error corrector.
+  category: dsp
+  subcategories:
+  - reed-solomon
+  - ecc
+  ip_family: fec
+  integration_profile:
+  - apb4-slave
+  maturity: simulated
+contract:
+  version: 1
+  ctrl:
+    shape: flat
+    aw: 8
+    dw: 32
+  irq:
+  - name: irq
+    kind: level
+params:
+  parityBytes:
+    type: int
+    default: 4
+    range: [2, 8]
+features:
+  decode:
+    type: bool
+    default: true
+    desc: Enable syndrome check and single-symbol error correction
+test:
+  unused:
+  - msg_wr_wr
+  - msg_wr_wr_val
+  - cmd_wr
+  - cmd_wr_val
+  extra:
+  - parityBytes: 2
+    decode: false
+  - parityBytes: 8
+    decode: true
+emit:
+- kind: bsv
+  package: Fec
+  module: mkFec
+  config_type: FecCfg
+  interface: FecIfc
+  ctrl: regs
+- kind: verilog-flat
+  bus: apb4
+deps:
+  hwcore: ^0.1
+  amba: ^0.1
