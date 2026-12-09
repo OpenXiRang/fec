@@ -2,7 +2,7 @@ name: fec
 version: 0.1.0
 spec: '0.3'
 kind: ip
-lang: bsv
+lang: bh
 identity:
   slug: fec-xirang-bsv
   display_name: GF(2^8) Reed-Solomon FEC Codec

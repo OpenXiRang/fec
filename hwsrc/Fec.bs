@@ -1,0 +1,129 @@
+package Fec(
+  FecCfg(..),
+  FecIfc(..),
+  mkFec
+) where
+
+import qualified Vector
+import qualified List
+import ConfigReg
+import RegIf
+import FecRegs
+
+struct FecCfg =
+  decode :: Bool
+
+interface (FecIfc :: # -> # -> # -> *) aw dw parityBytes =
+  regs :: RegIf aw dw
+  irq  :: Bool {-# always_ready #-}
+
+gfMulStep :: Bit 1 -> (Bit 8, Bit 8, Bit 8) -> (Bit 8, Bit 8, Bit 8)
+gfMulStep _ (p, aa, bb) =
+  let p1  :: Bit 8 = if bb[0:0] == 1 then p ^ aa else p
+      hi  :: Bit 1 = aa[7:7]
+      aa1 :: Bit 8 = (aa << 1) ^ (if hi == 1 then 0x1D else 0x00)
+  in (p1, aa1, bb >> 1)
+
+gfMul :: Bit 8 -> Bit 8 -> Bit 8
+gfMul a b =
+  let (p, _, _) = List.foldl (\ st _ -> gfMulStep 0 st) (0, a, b) (List.upto 0 7)
+  in p
+
+gfPowAlpha :: Integer -> Bit 8
+gfPowAlpha n =
+  if n <= 0 then 1
+  else List.foldl (\ acc _ -> gfMul acc 0x02) (1 :: Bit 8) (List.upto 1 n)
+
+mkCRegPair :: (IsModule m c, Bits a sa) => a -> m (Reg a, Reg a)
+mkCRegPair v = do
+  arr :: Array (Reg a) <- mkCReg 2 v
+  return (primSelectFn noPosition arr 0, primSelectFn noPosition arr 1)
+
+mkFec :: (IsModule m c, Mul (TDiv dw 8) 8 dw, Add _a 8 aw, Add _w0 32 dw) =>
+         FecCfg -> m (FecIfc aw dw parityBytes)
+mkFec cfg =
+  module
+    r :: FecRegsIfc aw dw <- liftModule mkFecRegs
+
+    let nPar :: Integer = valueOf parityBytes
+        np16 :: Bit 16 = fromInteger nPar
+
+    msg    :: Vector.Vector 8 (Reg (Bit 8))           <- Vector.replicateM (mkConfigReg 0)
+    parMem :: Vector.Vector parityBytes (Reg (Bit 8)) <- Vector.replicateM (mkConfigReg 0)
+    s0R   :: Reg (Bit 8) <- mkConfigReg 0
+    doneR :: Reg Bool    <- mkConfigReg False
+    errR  :: Reg Bool    <- mkConfigReg False
+    fixR  :: Reg Bool    <- mkConfigReg False
+
+    (cmdP0, cmdP1) <- mkCRegPair False
+    (cmdV0, cmdV1) <- mkCRegPair (0 :: Bit 8)
+
+    let pRd :: Bit 8 =
+          List.foldr (\ i acc -> if r.sym_idx == fromInteger i then readReg ((Vector.!!) parMem i) else acc) 0 (List.upto 0 (nPar - 1))
+        dRd :: Bit 8 =
+          List.foldr (\ i acc -> if r.sym_idx == fromInteger i then readReg ((Vector.!!) msg i) else acc) 0 (List.upto 0 7)
+        rf :: RegIf aw dw =
+          interface RegIf
+            access req = do
+              let a :: Bit 8 = truncate req.addr
+              if req.write && r.ctrl[0:0] == 1 then action
+                let v :: Bit 32 = truncate req.wdata
+                if a == 0x08 then
+                  List.joinActions (List.map (\ i ->
+                    if r.sym_idx == fromInteger i then ((Vector.!!) msg i) := v[7:0] else noAction)
+                    (List.upto 0 7))
+                else if a == 0x14 && v[7:0] /= 0 then action
+                  cmdP1 := True
+                  cmdV1 := v[7:0]
+                else noAction
+              else noAction
+              r.regs.access req
+
+    rules
+      {-# ASSERT fire when enabled #-}
+      {-# ASSERT no implicit conditions #-}
+      "drive_regs": when True ==> action
+        r.arch_id_in 0x06000073
+        r.cap_in ((0 :: Bit 15) ++ pack cfg.decode ++ np16)
+        r.version_in 0x00010000
+        r.par_out_in (zeroExtend pRd)
+        r.data_out_in (zeroExtend dRd)
+        r.sts_in ((0 :: Bit 16) ++ s0R ++ (0 :: Bit 5) ++ pack fixR ++ pack errR ++ pack doneR)
+
+      "step_fec": when True ==> action
+        if cmdP0 then action
+          cmdP0 := False
+          let c :: Bit 8 = cmdV0
+          if c == 0x1 then action
+            let msgV :: Vector.Vector 8 (Bit 8) = Vector.map readReg msg
+            List.joinActions (List.map (\ k ->
+              let acc :: Bit 8 = List.foldl (\ a i -> a ^ gfMul ((Vector.!!) msgV i) (gfPowAlpha (i * k))) 0 (List.upto 0 7)
+              in ((Vector.!!) parMem k) := acc) (List.upto 0 (nPar - 1)))
+            s0R   := 0
+            errR  := False
+            fixR  := False
+            doneR := True
+          else if c == 0x2 && cfg.decode then action
+            let rx :: Vector.Vector 8 (Bit 8) =
+                  Vector.genWith (\ i -> let b = readReg ((Vector.!!) msg i)
+                                         in if r.err_pos == fromInteger i then b ^ r.err_val[7:0] else b)
+                syn0 :: Bit 8 = List.foldl (\ a i -> a ^ (Vector.!!) rx i) (readReg ((Vector.!!) parMem 0)) (List.upto 0 7)
+                syn1 :: Bit 8 = List.foldl (\ a i -> a ^ gfMul ((Vector.!!) rx i) (gfPowAlpha i)) (readReg ((Vector.!!) parMem 1)) (List.upto 0 7)
+            s0R := syn0
+            if syn0 /= 0 || syn1 /= 0 then action
+              errR := True
+              case List.find (\ pos -> gfMul syn0 (gfPowAlpha pos) == syn1) (List.upto 0 7) of
+                Just pos -> action
+                  ((Vector.!!) msg pos) := ((Vector.!!) rx pos) ^ syn0
+                  fixR := True
+                Nothing -> fixR := False
+            else action
+              errR := False
+              fixR := False
+            doneR := True
+          else noAction
+        else noAction
+
+    interface
+      regs = rf
+      irq  = doneR && r.ctrl[1:1] == 1
