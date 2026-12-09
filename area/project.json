@@ -5,8 +5,8 @@
   "design_name": "fec",
   "description": "",
   "root_path": "/tmp/syn",
-  "created_at": "2026-12-08T18:07:22.671132+00:00",
-  "updated_at": "2026-12-08T18:07:22.671132+00:00",
+  "created_at": "2026-12-09T04:17:48.221595+00:00",
+  "updated_at": "2026-12-09T04:17:48.221595+00:00",
   "base_design": {
     "pdk": "ics55",
     "pdk_root": "/home/runner/.local/share/ecc/pdks/icsprout55/v1.10.102",
@@ -44,8 +44,8 @@
       "start_step": "Synth",
       "end_step": "Synth",
       "status": "success",
-      "created_at": "2026-12-08T18:07:22.671132+00:00",
-      "updated_at": "2026-12-08T18:07:51.792271+00:00",
+      "created_at": "2026-12-09T04:17:48.221595+00:00",
+      "updated_at": "2026-12-09T04:18:10.522553+00:00",
       "parameter_patch": {},
       "metrics_summary": {},
       "step_metrics": {}
